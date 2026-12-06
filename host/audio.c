@@ -42,29 +42,63 @@ uint64_t audio_frame(void) { return __atomic_load_n(&g_frame, __ATOMIC_ACQUIRE);
 
 int audio_tid(void) { return g_tid; }
 
+/* What one frame's input holds for the engine. A master's clock has its own
+ * room: the tick count IS the song position, so a tick dropped because a
+ * chord filled `notes` would put movy a tick behind until the next Start. */
+#define NOTES_MAX 64
+#define RT_MAX 48   /* a full RX mailbox (31) and a test-bus burst beside it */
+typedef struct { uint8_t notes[NOTES_MAX][4], rt[RT_MAX][4]; int n, nrt; } frame_in_t;
+
+static uint32_t g_rt_dropped;
+uint32_t audio_rt_dropped(void) { return __atomic_load_n(&g_rt_dropped, __ATOMIC_RELAXED); }
+
+static void take(frame_in_t *f, const uint8_t pkt[4], uint64_t now) {
+    int kind = midi_in_feed(pkt, now);
+    if (kind == MIDI_IN_NOTE) { if (f->n < NOTES_MAX) memcpy(f->notes[f->n++], pkt, 4); }
+    else if (kind == MIDI_IN_REALTIME) {
+        if (f->nrt < RT_MAX) memcpy(f->rt[f->nrt++], pkt, 4);
+        else __atomic_fetch_add(&g_rt_dropped, 1, __ATOMIC_RELAXED);
+    }
+}
+
+/* What a device on USB-A sends beside notes, as it arrives: all 8 bytes of the
+ * RX event (the last 4 are the XMOS's timestamp, units unknown) and the frame.
+ * The first PROBE_LINES of a run show consecutive clock ticks; after that only
+ * the rare ones (Start, Stop, Song Position, anything unknown) are worth a
+ * line. Hardware only: an injected packet has no timestamp to show. */
+#define PROBE_LINES 48
+static void probe_system(const uint8_t e[8]) {
+    static int shown;
+    static mh_log_limit_t lim;
+    uint8_t cable = e[0] >> 4, cin = e[0] & 0x0F;
+    if (cable == 0 || cable == 0x0E || (cin >= 0x04 && cin <= 0x0E)) return;
+    if (e[1] == 0xFE) return;   /* Active Sensing, 3 a second from some keyboards */
+    if (shown < PROBE_LINES) shown++;
+    else if (e[1] == 0xF8 || !mh_log_limit(&lim, mh_now_ms(), 8)) return;
+    mh_log("midi in: system cable %u: %02x %02x %02x %02x ts %02x%02x%02x%02x frame %llu", cable,
+           e[0], e[1], e[2], e[3], e[7], e[6], e[5], e[4], (unsigned long long)g_frame);
+}
+
 /* Hardware, the inject ring, the test bus, then shadow_ui's UI ring (the dev
  * tools'): all one input (midi_in.h). */
-static int gather_input(uint8_t *map, uint8_t notes[][4], int max) {
-    int n = 0;
+static void gather_input(uint8_t *map, frame_in_t *f) {
+    f->n = f->nrt = 0;
     uint64_t now = mh_now_ms();
     uint8_t *in = map + SCHWUNG_OFF_IN_MIDI, pkt[4];
     for (int i = 0; i < SCHWUNG_MIDI_IN_MAX; i++) {
         uint8_t *e = in + i * 8;
         if (!(e[0] | e[1] | e[2] | e[3])) continue;
         speaker_in(e);   /* the hardware's jack report only, never an injected one */
-        if (midi_in_feed(e, now) && n < max) memcpy(notes[n++], e, 4);
+        probe_system(e);
+        take(f, e, now);
     }
     mirror_in(in, SCHWUNG_MIDI_IN_MAX * 8);
     /* Events persist in the RX mailbox until overwritten; as its only reader
      * we clear them, or the next frame replays them (boot-select.c). */
     memset(in, 0, SCHWUNG_MIDI_IN_MAX * 8);
-    for (int b = 0; b < 16 && inject_ring_pop(pkt); b++)
-        if (midi_in_feed(pkt, now) && n < max) memcpy(notes[n++], pkt, 4);
-    for (int b = 0; b < 64 && ui_ring_pop(pkt); b++)
-        if (midi_in_feed(pkt, now) && n < max) memcpy(notes[n++], pkt, 4);
-    for (int b = 0; b < 64 && midi_in_inject_pop(pkt); b++)
-        if (midi_in_feed(pkt, now) && n < max) memcpy(notes[n++], pkt, 4);
-    return n;
+    for (int b = 0; b < 16 && inject_ring_pop(pkt); b++) take(f, pkt, now);
+    for (int b = 0; b < 64 && ui_ring_pop(pkt); b++) take(f, pkt, now);
+    for (int b = 0; b < 64 && midi_in_inject_pop(pkt); b++) take(f, pkt, now);
 }
 
 static void *audio_main(void *arg) {
@@ -83,7 +117,8 @@ static void *audio_main(void *arg) {
     mh_log("audio: tid %d, SCHED_FIFO 70 %s", g_tid, rc == 0 ? "ok" : "refused (the rt helper will retry)");
 
     int16_t buf[SCHWUNG_AUDIO_FRAMES * 2];
-    uint8_t out[MIDI_OUT_PER_FRAME][4], notes[64][4];
+    uint8_t out[MIDI_OUT_PER_FRAME][4];
+    static frame_in_t in;
     int fade = 0, status_div = 0, unlogged = 0;
     /* Whether the frame before this transfer was over budget: a late transfer
      * it explains is already on its glitch line. */
@@ -112,7 +147,7 @@ static void *audio_main(void *arg) {
                    (unsigned long long)g_frame, (unsigned long long)prev_work, (unsigned long long)(t0 - tp));
 
         display_serve(map);
-        int nn = gather_input(map, notes, 64);
+        gather_input(map, &in);
         /* The fallback exit asked for a clean close; a UI that has not let go
          * in time is wedged, and the box must still come back (Move restarts
          * once this process is gone). */
@@ -129,7 +164,10 @@ static void *audio_main(void *arg) {
         }
         uint64_t tio = mh_now_us();
         engine_frame_begin();
-        for (int i = 0; i < nn; i++) engine_on_midi(notes[i] + 1, 3, notes[i][0] >> 4 == 2);
+        /* The master's clock first, in the order it came (Start, then the tick
+         * it starts on): one status byte, or three for Song Position. */
+        for (int i = 0; i < in.nrt; i++) engine_on_midi(in.rt[i] + 1, in.rt[i][1] == 0xF2 ? 3 : 1, 1);
+        for (int i = 0; i < in.n; i++) engine_on_midi(in.notes[i] + 1, 3, in.notes[i][0] >> 4 == 2);
         int served = pq_service(engine_service, NULL, PARAMS_PER_FRAME);
         uint64_t tr = mh_now_us();
         int rendered = engine_render(buf, SCHWUNG_AUDIO_FRAMES);
@@ -169,7 +207,7 @@ static void *audio_main(void *arg) {
         else if (prev_over) {
             static char line[768];
             glitch_t g = { g_frame, (uint32_t)work, (uint32_t)(tio - t0), (uint32_t)(tr - tio), (uint32_t)render_us,
-                           nn, served, engine_slowest_key(), (uint32_t)engine_slowest_us(), audio_late_frames(),
+                           in.n, served, engine_slowest_key(), (uint32_t)engine_slowest_us(), audio_late_frames(),
                            over ? detail : NULL, unlogged };
             glitch_format(line, sizeof line, &g);
             mh_log("%s", line);

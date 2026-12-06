@@ -91,6 +91,11 @@ impl Engine {
     /// the session is already running (join its next bar) or our request
     /// starts it and the edge comes back.
     pub fn play_requested(&mut self) {
+        // Under an external master, Play on Move does nothing: Link with peers
+        // outranks it, and then Play is Link's.
+        if self.local_start_refused() && !self.link.active() {
+            return;
+        }
         let at = self.link.last_out_us;
         if self.link.enabled() {
             let r = &mut self.link.req;
@@ -124,6 +129,10 @@ impl Engine {
 
     /// A tempo set on movy: ours at once, and the session's once it answers.
     pub fn tempo_requested(&mut self, bpm_x100: u32) {
+        // The master's clock would overwrite it on the next tick anyway.
+        if self.ext_owns_tempo() && !self.link.active() {
+            return;
+        }
         self.clock.set_bpm_x100(bpm_x100);
         if self.link.enabled() {
             let r = &mut self.link.req;

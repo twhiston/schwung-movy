@@ -167,7 +167,9 @@ fn alone_play_is_immediate() {
 #[test]
 fn midi_clock_ignored_while_link_active() {
     let mut m = Sim::new(12000);
+    m.e.set_sync_mode(crate::ext_clock::SyncMode::Midi);
     m.run(&session(120.0, false), 1);
+    m.e.on_external_realtime(0xFA, &mut m.out);
     for _ in 0..30 {
         m.e.on_external_realtime(0xF8, &mut m.out);
         m.e.advance_block(FRAMES, &mut m.out);

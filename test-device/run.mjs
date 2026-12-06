@@ -28,6 +28,7 @@ import './dist/scenarios/master-volume.js';
 import './dist/scenarios/power.js';
 import './dist/scenarios/debug-tools.js';
 import './dist/scenarios/ext-midi.js';
+import './dist/scenarios/ext-clock.js';
 import './dist/scenarios/ducker.js';
 import './dist/scenarios/link.js';
 import './dist/scenarios/ai.js';

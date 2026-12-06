@@ -66,7 +66,7 @@ export function parseStatus(s: string, served = Infinity): void {
         if (key === 'play') seqState.playing = val === '1';
         else if (key === 'tick') seqState.engineTick = Number(val) || 0;
         else if (key === 'bpm') seqState.bpmX100 = Number(val) || seqState.bpmX100;
-        else if (key === 'ext') seqState.extSync = val === '1';
+        else if (key === 'ext') seqState.extSync = val === '1' || val === '2';
         else if (key === 'lk' || key === 'lkp') linkStatusField(key, val);
         else if (key === 'swing') seqState.swingPct = Number(val) || seqState.swingPct;
         else if (key === 'trk') {

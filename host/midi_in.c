@@ -39,8 +39,15 @@ static void track_state(uint8_t status, uint8_t d1, uint8_t d2, uint64_t now_ms)
 
 int midi_in_feed(const uint8_t pkt[4], uint64_t now_ms) {
     uint8_t cable = pkt[0] >> 4, cin = pkt[0] & 0x0F;
+    /* A master's clock and transport (midi_in.h). Active Sensing (FE) and
+     * System Reset (FF) are not among them: a keyboard sends the first three
+     * times a second, and the second means "power-on state" to other gear. */
+    if (cable == 2) {
+        if (cin == 0x0F && (pkt[1] == 0xF8 || (pkt[1] >= 0xFA && pkt[1] <= 0xFC))) return MIDI_IN_REALTIME;
+        if (cin == 0x03 && pkt[1] == 0xF2) return MIDI_IN_REALTIME;
+    }
     /* shadow_ui.c process_shadow_midi: only SysEx (4-7) and voice (8-E) CINs
-     * reach a module; misc/realtime CINs are dropped. */
+     * reach a module; every other misc/realtime CIN is dropped. */
     if (cin < 0x04 || cin > 0x0E) return 0;
     /* Cable 14 is Move's "system" cable: the power button sends a companion CC on it
      * (value 0x3A on a hold, Move's Loop CC number), and as an ordinary CC it dismissed

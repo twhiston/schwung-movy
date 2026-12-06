@@ -37,6 +37,7 @@ open a row, **Back** to close. The line at the bottom explains the selected row.
 | --- | --- |
 | **CLICK VOLUME** | How loud the metronome and count-in are. Turn **knob 1**: 0 dB to +11 dB. Kept for this Move, not per Set. |
 | **LINK** | Ableton Link on or off: turn **knob 1** right for on, left for off (or **jog click**) (see [Playing with Live over Link](#playing-with-live-over-link)). Off until you turn it on; kept for this Move, not per Set. |
+| **SYNC** | **MIDI** follows a MIDI clock on the USB-A port: turn **knob 1** right for MIDI, left for off (or **jog click**) (see [Following a MIDI clock](#following-a-midi-clock)). Off until you turn it on; kept for this Move, not per Set. |
 | **BACKUPS** | Older versions of the open Set (see [Backups](sets.md#backups)). |
 | **MIGRATE FROM MOVE** | Copy work from Movy 0.35 and earlier, and Schwung, out of your Move Sets again (see [Work from older Movy versions](sets.md#work-from-older-movy-versions-and-schwung)). Click once to arm (`CONFIRM?`), again to run. |
 
@@ -105,3 +106,29 @@ are connected.
 Listen on Move's own headphones or line out while you play. The copy in Live
 arrives a little late (more over WiFi than over USB-C), so it is for recording
 and mixing, not for monitoring. Only the inputs Live is using cost Movy any CPU.
+
+## Following a MIDI clock
+
+Movy can follow a drum machine or sequencer that sends MIDI clock. That machine
+is the master: it sets the tempo and starts and stops Movy.
+
+**Connect:** plug the master into the Move's **USB-A** port, directly or through
+a USB MIDI host.
+
+**Turn it on:** **Shift** + **Step 2** opens [Settings](#settings); jog to
+**SYNC** and turn **knob 1** right so it reads **MIDI**. It is off until you
+turn it on, and stays as you left it.
+
+- **Start** on the master plays Movy from the top, on the master's downbeat.
+  **Stop** stops it. **Continue** carries on from where it stopped.
+- **Tempo** is the master's. On the [Set page](sequencer.md#the-set-page) the
+  tempo shows **EXT** and its knob does nothing.
+- **Play** on the Move does not start Movy: the screen says `EXT SYNC`. While
+  Movy plays, **Play** stops Movy alone. It joins again at the master's next
+  Start.
+- **Rec** while stopped arms recording. It starts with the master.
+- If the clock stops arriving without a Stop (a pulled cable), Movy keeps
+  playing at the tempo it had, and follows again when the clock returns.
+
+With **LINK** on and another Link app connected, Link sets tempo and Play, and
+the MIDI clock is ignored.

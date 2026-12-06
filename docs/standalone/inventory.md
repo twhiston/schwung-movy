@@ -107,6 +107,11 @@ movy registers no handler. In standalone mode, cable-2 events arrive in the same
 RX mailbox the lab scans. Forwarding them to the engine is *new* functionality,
 not parity (C-opt). Not captured live: no device was plugged in.
 
+Since then movy-host forwards two things from cable 2 to the engine, and nothing
+to shadow_ui: notes, mod wheel and pitch bend (a keyboard, `ext_route.rs`), and
+system realtime plus Song Position (a master's clock, `midi_in.c` →
+`MIDI_IN_REALTIME`, `plans/2026-12-04-external-midi-clock.md`).
+
 ## 6. Harness dependencies
 
 The standalone column is specified in `testbus.md` (WP5); scenarios reach all

@@ -93,6 +93,7 @@ import { run as run_tracks_refs } from './logic/tracks-refs.mjs';
 import { run as run_tracks_chain } from './logic/tracks-chain.mjs';
 import { run as run_partition } from './logic/partition.mjs';
 import { run as run_flags } from './logic/flags.mjs';
+import { run as run_ext_sync } from './logic/ext-sync.mjs';
 import { run as run_schwung_grid } from './logic/schwung-grid.mjs';
 import { run as run_schwung_page } from './logic/schwung-page.mjs';
 import { run as run_preset_door } from './logic/preset-door.mjs';
@@ -221,6 +222,7 @@ const SUITES = [
     run_tracks_chain,
     run_partition,
     run_flags,
+    run_ext_sync,
     run_schwung_grid,
     run_schwung_page,
     run_preset_door,

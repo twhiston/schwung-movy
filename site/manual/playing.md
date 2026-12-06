@@ -89,4 +89,5 @@ port. It plays the **selected track**, just like the pads.
 - **Recording** works as with the pads: live, step recording, and hold-step + key.
 - On a **drum track**, C1 (MIDI note 36) plays pad 1, C#1 pad 2, and so on.
 - **Mod wheel** and **pitch bend** reach the synth live but are not recorded.
-- Other CCs, aftertouch and MIDI clock are ignored.
+- Other CCs and aftertouch are ignored. MIDI clock is ignored too, unless you
+  turn on [SYNC](system.md#following-a-midi-clock).

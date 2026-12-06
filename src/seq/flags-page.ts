@@ -19,8 +19,8 @@ export function flagsPageActive(): boolean {
     return appState.currentView === VIEW_FLAGS;
 }
 
-/* CLICK VOLUME is a value row (click-volume.ts), LINK a switch (link-setting.ts),
- * BACKUPS opens the versions
+/* CLICK VOLUME is a value row (click-volume.ts), LINK and SYNC are switches
+ * (link-setting.ts, sync-setting.ts), BACKUPS opens the versions
  * list, MIGRATE FROM MOVE re-runs the set migration (migrate-action.ts).
  *
  * A LIST, not hardcoded rows: the FIRST version of BACKUPS added its row to
@@ -34,6 +34,7 @@ export const ACTION_ROWS = [
      * last row and stepping up one, so MIGRATE FROM MOVE must stay last. */
     { name: 'CLICK VOLUME', hint: 'Metronome loudness. Turn knob 1: 0 to +11 dB.' },
     { name: 'LINK', hint: 'Ableton Link: share tempo, Play and audio with Live.' },
+    { name: 'SYNC', hint: 'MIDI: a clock on USB-A sets tempo, Play and Stop.' },
     { name: 'BACKUPS', hint: 'Older versions of this set. Restore one.' },
     /* Its hint and value are live (migrate-action.ts); these are the fallback. */
     { name: 'MIGRATE FROM MOVE', hint: 'Bring every Set over from Move.' },
@@ -51,6 +52,7 @@ const rowIs = (name: string) => actionRowSelected() >= 0 && ACTION_ROWS[actionRo
 
 export function clickRowSelected(): boolean { return rowIs('CLICK VOLUME'); }
 export function linkRowSelected(): boolean { return rowIs('LINK'); }
+export function syncRowSelected(): boolean { return rowIs('SYNC'); }
 export function backupsRowSelected(): boolean { return rowIs('BACKUPS'); }
 export function migrateRowSelected(): boolean { return rowIs('MIGRATE FROM MOVE'); }
 

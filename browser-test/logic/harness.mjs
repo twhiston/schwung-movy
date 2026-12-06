@@ -38,7 +38,7 @@ import {
 } from '../../dist/esm/seq/prefs.js';
 import {
     flagsPageState, flagsPageActive, flagsPageJog, resetFlagsPage,
-    flagsRowCount, backupsRowSelected, clickRowSelected, linkRowSelected, migrateRowSelected, actionRowSelected,
+    flagsRowCount, backupsRowSelected, clickRowSelected, linkRowSelected, syncRowSelected, migrateRowSelected, actionRowSelected,
 } from '../../dist/esm/seq/flags-page.js';
 import { linkSettingOn, linkSettingToggle, linkSettingTurn, linkSettingLabel, resetLinkSetting } from '../../dist/esm/seq/link-setting.js';
 import { buildFlagsPageVM, flagsKnobLevel } from '../../dist/esm/seq/flags-page-vm.js';
@@ -258,6 +258,7 @@ export {
     serializeUiState, applyUiState, resetUiState,
     readPrefModuleBlacklist, readPrefClickDb, clickVolumeTurn, clickVolumeLabel, resetClickVolume,
     readPrefLink, linkSettingOn, linkSettingToggle, linkSettingTurn, linkSettingLabel, resetLinkSetting, linkRowSelected,
+    syncRowSelected,
     flagsKnobLevel,
     buildCpuPageVM, buildSendColumns, FULL_SCALE_US, USABLE_BLOCK, scaleFor, scaleLabel,
     openParamPage, closeParamPage, paramPageActive,

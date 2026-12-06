@@ -13,7 +13,7 @@ export interface SeqUiState {
     playing: boolean;        // transport running
     engineTick: number;      // engine master tick (96 PPQN) at last poll
     bpmX100: number;         // engine tempo, hundredths of BPM
-    extSync: boolean;        // following Move's external transport (from `ext=`)
+    extSync: boolean;        // a MIDI master's clock sets the tempo (`ext=` 1 following, 2 seen)
     linkOn: boolean;         // schwung's "Movy Link" setting is on (from `lk=`)
     linkPeers: number;       // other Link peers in the session (from `lkp=`)
     swingPct: number;        // engine swing %, 50..80 (from `swing=`)

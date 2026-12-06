@@ -89,9 +89,10 @@ static int state(tb_reply_t *o) {
     audio_pump_us(&pmin, &gmax);
     return reply(o, "OK frame=%llu running=%d engine_ready=%d inject_queued=%u uid=%d rt=%s "
                     "param_depth=%d ui_dropped=%u overtake_mode=%d shim_counter=%llu "
-                    "work_avg_us=%u work_max_us=%u pump_min_us=%u gap_max_us=%u late_frames=%u",
+                    "work_avg_us=%u work_max_us=%u pump_min_us=%u gap_max_us=%u late_frames=%u rt_dropped=%u",
                  f, run, engine_loaded(), midi_in_inject_queued(), (int)getuid(), rt_state(),
-                 pq_depth(), midi_in_ui_dropped(), run ? 2 : 0, f, wavg, wmax, pmin, gmax, audio_late_frames());
+                 pq_depth(), midi_in_ui_dropped(), run ? 2 : 0, f, wavg, wmax, pmin, gmax, audio_late_frames(),
+                 audio_rt_dropped());
 }
 
 int testbus_handle(const char *line, tb_reply_t *o) {

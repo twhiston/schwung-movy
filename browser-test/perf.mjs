@@ -227,6 +227,24 @@ _origLog('\nTest 5: sequencer perf budgets');
     seqEngineTick();
     check('automation ops: one flush per tick', setParamCalls, 1);
 
+    // Following a MIDI clock is free for the UI: movy-host hands the master's
+    // bytes to the engine on the audio thread and the UI only reads the status.
+    // So `ext=1` with the master's tempo drifting must not make the UI write
+    // anything back (a tempo echoed to the engine would be one IPC per change).
+    const idleCalls = (text) => {
+        globalThis.movy_engine_snapshot = () => ({ seq: snapSeq, served: 0, text: text() });
+        seqEngineTick();
+        setParamCalls = 0;
+        for (let i = 0; i < 50; i++) seqEngineTick();
+        return setParamCalls;
+    };
+    let extBpm = 12000;
+    const alone = idleCalls(() => 'play=1 tick=0 bpm=12000 ext=0');
+    const following = idleCalls(() => 'play=1 tick=0 bpm=' + (extBpm += 17) + ' ext=1');
+    check('extra set_param calls following a MIDI clock (50 ticks)', following - alone, 0);
+    globalThis.movy_engine_snapshot = () => ({ seq: snapSeq, served: 0, text: 'play=1 tick=0' });
+    seqEngineTick();
+
     // Loop strip is cheap: bounded fill_rect per draw.
     fillRectCount = 0;
     seqState.lenSteps = 16 * 16; // 16 bars

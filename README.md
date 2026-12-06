@@ -43,6 +43,8 @@ Move's software and owns the whole device. The Move can also boot straight into 
 - **Pad layouts** (chromatic or in key, 4ths, piano, inline) and **USB MIDI keyboards**.
 - **Ableton Link**: tempo and Play/Stop shared with Live, and every track, send and
   the master as its own Link Audio input in Live (over WiFi or USB-C).
+- **MIDI clock sync**: a drum machine or sequencer on USB-A sets the tempo and
+  starts, stops and continues Movy.
 
 <p>
 <img src="site/assets/screens/page_config_pad.png" width="256" alt="Parameter page">

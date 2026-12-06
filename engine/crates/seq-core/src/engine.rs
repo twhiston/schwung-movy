@@ -17,8 +17,11 @@ mod note_view;
 mod phase;
 mod freeze_lock;
 mod link;
+mod ext_clock;
 #[cfg(test)]
 mod link_tests;
+#[cfg(test)]
+mod ext_clock_tests;
 pub use freeze_lock::{clip_edit_verb as freeze_lock_verb, FreezeLock, LoopPos, RecWindow, TrackWindows};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -180,31 +183,13 @@ pub struct Engine {
     /// property of the loaded module, re-sent on load and after any swap.
     track_drum: [bool; NUM_TRACKS],
 
-    // --- external (Move native) clock follow — design §7 Phase 3 ---
-    // All runtime-only (never persisted): they model Move's cable-0 transport,
-    // delivered to movy-dsp's on_midi and forwarded here.
-    /// Move's transport is running (between its 0xFA/first-tick and 0xFC).
-    ext_running: bool,
-    /// The next 0xF8 is the anchor tick — it seeds timing, no interval yet.
-    ext_awaiting_first: bool,
-    /// External 24-PPQN ticks counted since the anchor.
-    ext_ticks: u64,
-    /// `frame_now` at the last external tick (drives interval + staleness).
-    ext_last_frame: u64,
-    /// EMA-smoothed frames-per-external-tick (→ captured tempo).
-    ext_interval: f64,
-    /// Launch-quantize base: the external tick index of our bar-0 downbeat.
-    ext_base: u64,
-    /// `ext_base` is set — 0xFA anchors it; engaging mid-song sets it once.
-    ext_base_set: bool,
+    /// External MIDI clock follow (engine/ext_clock.rs). Runtime-only.
+    pub(crate) ext: crate::ext_clock::ExtClock,
     /// Monotonic audio-frame clock; advances once per block.
     frame_now: u64,
-    /// Were we following on the previous block? (engage/disengage edges)
-    was_following: bool,
-    /// After a revert to internal clock, re-anchor emission at our next bar.
-    resume_anchor_pending: bool,
-
-    // --- always-on bidirectional transport link — design §7 Phase 4 ---
+    /// A freeze's silent pass owns the transport (`play_alone_slot`): the
+    /// master's Start and Stop must not reach it. Cleared by `stop`.
+    solo_pass: bool,
     /// Undo snapshots, addressed by the id the UI assigns. Runtime-only: the
     /// UI's stack is in-memory too, so persisting these would restore history
     /// for a stack that no longer exists.
@@ -279,16 +264,9 @@ impl Engine {
             swing_pct: 50,
             emitting_clock: false,
             track_drum: [false; NUM_TRACKS],
-            ext_running: false,
-            ext_awaiting_first: false,
-            ext_ticks: 0,
-            ext_last_frame: 0,
-            ext_interval: 0.0,
-            ext_base: 0,
-            ext_base_set: false,
+            ext: Default::default(),
             frame_now: 0,
-            was_following: false,
-            resume_anchor_pending: false,
+            solo_pass: false,
             undo: crate::undo::UndoRing::new(),
             ai_stash: std::collections::HashMap::new(),
         }
@@ -634,6 +612,7 @@ impl Engine {
             t.pending_stop = false;
         }
         self.start_transport();
+        self.solo_pass = true;
         true
     }
 
@@ -719,7 +698,11 @@ impl Engine {
             }
         } else if exists {
             self.tracks[track].playing_slot = Some(slot);
-            self.start_transport();
+            // Under an external master the clip is only chosen: it plays when
+            // the master starts.
+            if !self.local_start_refused() {
+                self.start_transport();
+            }
         } else {
             self.tracks[track].playing_slot = None;
         }
@@ -799,7 +782,8 @@ impl Engine {
                 t.pending_stop = false;
             }
         }
-        if !playing && any_clip {
+        // Under an external master the scene is only chosen (`launch_clip`).
+        if !playing && any_clip && !self.local_start_refused() {
             self.start_transport();
         }
     }
@@ -1001,6 +985,9 @@ impl Engine {
     /// Stop transport and release everything still sounding. Ends recording.
     pub fn stop(&mut self, out: &mut Vec<OutEvent>) {
         self.playing = false;
+        self.solo_pass = false;
+        self.ext.lost = false;
+        self.ext.can_resume = false;
         self.recording = false;
         self.count_in_left = 0;
         self.pending_rec = false;
@@ -1117,7 +1104,13 @@ impl Engine {
         let a = self.tracks[track].active_clip;
         self.tracks[track].active_mut().ensure_exists();
         self.tracks[track].pending_stop = false;
-        if !was_playing {
+        if !was_playing && self.local_start_refused() {
+            // The master starts the transport, so there is no count-in to run:
+            // the take waits, armed, and begins on the master's downbeat.
+            self.tracks[track].playing_slot = Some(a);
+            self.tracks[track].queued_slot = None;
+            self.pending_rec = true;
+        } else if !was_playing {
             self.tracks[track].playing_slot = Some(a);
             self.tracks[track].queued_slot = None;
             self.play();                       // seeds playheads + starts transport
@@ -1305,7 +1298,7 @@ impl Engine {
 
         let clip_has_notes = !self.tracks[track].active().notes.is_empty();
         let existing = (self.clock.bpm_x100() / 100).max(1);
-        self.cap_why = if self.ext_running {
+        self.cap_why = if self.ext.present {
             CapWhy::Ext
         } else if clip_has_notes {
             CapWhy::Notes
@@ -1801,138 +1794,25 @@ impl Engine {
         if !self.playing {
             return None;
         }
-        // While following, ticks come from Move's clock, not the accumulator.
-        let frac = if self.follow_active() { 0.0 } else { self.clock.tick_fraction() };
+        // While following, ticks come from the master's clock, not the accumulator.
+        let frac = if self.ext.following { self.ext.frac } else { self.clock.tick_fraction() };
         Some(((self.master_tick as f64 + frac - 1.0).max(0.0)) / PPQN as f64)
-    }
-
-    /// Follow is automatic (design §7 Phase 3): engaged while we play and
-    /// Move's transport runs.
-    fn follow_active(&self) -> bool {
-        // Link wins over MIDI clock while it has peers (link_follow.rs).
-        self.playing && self.ext_running && !self.link.active()
-    }
-
-    /// External MIDI transport, delivered to movy-dsp on_midi.
-    /// Follow is automatic: engaged while we play and the external transport
-    /// runs (design §7 Phase 3). Engage/disengage edges are handled in
-    /// advance_block; this only maintains the external-clock model.
-    pub fn on_external_realtime(&mut self, status: u8, out: &mut Vec<OutEvent>) {
-        if self.link.active() {
-            return;
-        }
-        match status {
-            0xFA => {
-                self.ext_running = true;
-                self.ext_awaiting_first = true;
-                self.ext_ticks = 0;
-                self.ext_base = 0;
-                self.ext_base_set = true; // FA anchors bar 0; engage must not re-quantize
-                self.ext_last_frame = self.frame_now;
-                if self.playing {
-                    // Both transports start the bar together.
-                    self.flush_gates(out);
-                    self.start_transport();
-                }
-            }
-            0xFB => self.ext_running = true,
-            0xFC => self.ext_running = false,
-            0xF8 => {
-                if !self.ext_running {
-                    // Attached mid-song (no 0xFA): tempo is right immediately,
-                    // bar alignment arrives with the next 0xFA.
-                    self.ext_running = true;
-                    self.ext_awaiting_first = true;
-                }
-                if self.ext_awaiting_first {
-                    self.ext_awaiting_first = false;
-                    self.ext_ticks = 0;
-                } else {
-                    self.ext_ticks += 1;
-                    let delta = (self.frame_now - self.ext_last_frame) as f64;
-                    let sr = self.clock.sample_rate() as f64;
-                    // Accept only intervals inside 20–999 BPM at 24 PPQN.
-                    if delta >= 60.0 * sr / (999.0 * 24.0) && delta <= 60.0 * sr / (20.0 * 24.0) {
-                        self.ext_interval = if self.ext_interval <= 0.0 {
-                            delta
-                        } else {
-                            self.ext_interval + 0.25 * (delta - self.ext_interval)
-                        };
-                        // Continuous capture: the UI shows Move's tempo and a
-                        // revert keeps playing at it.
-                        let bpm = (60.0 * 100.0 * sr / (self.ext_interval * 24.0)).round() as u32;
-                        self.clock.set_bpm_x100(bpm);
-                    }
-                }
-                self.ext_last_frame = self.frame_now;
-            }
-            _ => {}
-        }
     }
 
     /// Advance one audio block; pushes due MIDI into `out`.
     pub fn advance_block(&mut self, frames: u32, out: &mut Vec<OutEvent>) {
         self.frame_now += frames as u64;
 
-        // Staleness: Move wedged without 0xFC must not freeze the playhead
-        // (0.5 s, mirrors schwung's transport service).
-        if self.ext_running
-            && self.ext_last_frame > 0
-            && self.frame_now - self.ext_last_frame > self.clock.sample_rate() as u64 / 2
-        {
-            self.ext_running = false;
-        }
-
-        // Follow engage/disengage edges (design §7 Phase 3).
-        let following = self.follow_active();
-        if following && !self.was_following {
-            // Close the internal clock session; schwung's transport service
-            // switches to Move's clock.
-            if self.emitting_clock {
-                self.emitting_clock = false;
-                out.push(OutEvent::Stop);
-            }
-            self.resume_anchor_pending = false;
-            if !self.ext_base_set {
-                // Joined an already-running Move: launch-quantize to Move's
-                // next bar so we start on the downbeat (0xFA anchors base 0
-                // itself). 96 ext ticks = one 4/4 bar at 24 PPQN.
-                self.ext_base = (self.ext_ticks / 96 + 1) * 96;
-                self.ext_base_set = true;
-                self.start_transport();
-            }
-        } else if !following && self.was_following {
-            // Move stopped (or we did): resume the internal accumulator from
-            // the current position; re-anchor emission at our next bar.
-            self.clock.reset();
-            self.clock.tick = self.master_tick;
-            self.ext_base_set = false;
-            if self.playing {
-                self.resume_anchor_pending = true;
-            }
-        }
-        self.was_following = following;
-
-        let fired: u64 = if following {
-            // Playhead target from Move's ticks: 24 → 96 PPQN, plus a
-            // block-interpolated fraction, clamped to one beat per block.
-            let mut abs = self.ext_ticks * 4;
-            if self.ext_interval > 0.0 {
-                let frac =
-                    ((self.frame_now - self.ext_last_frame) as f64 / self.ext_interval).min(1.0);
-                abs += (frac * 4.0) as u64;
-            }
-            abs.saturating_sub(self.ext_base * 4)
-                .saturating_sub(self.master_tick)
-                .min(96)
-        } else {
-            self.clock.advance(frames) as u64
+        // Ticks come from the master while following it (engine/ext_clock.rs),
+        // from the accumulator otherwise. Everything after this is one path.
+        let fired: u64 = match self.ext_follow_ticks() {
+            Some(n) => n,
+            None => self.clock.advance(frames) as u64,
         };
 
-        // Internal transport edges (play/stop arrive via commands between
-        // blocks) so Start/Stop always pair correctly. Suppressed while
-        // following — a revert re-anchors at the bar boundary in the loop.
-        if self.playing && !self.emitting_clock && !following && !self.resume_anchor_pending {
+        // Transport edges (play/stop arrive via commands between blocks) so
+        // Start/Stop always pair correctly.
+        if self.playing && !self.emitting_clock {
             self.emitting_clock = true;
             out.push(OutEvent::Start);
         } else if !self.playing && self.emitting_clock {
@@ -1943,20 +1823,11 @@ impl Engine {
             return;
         }
         for _ in 0..fired {
-            // After reverting to internal clock, re-open the session (0xFA)
-            // at movy's own next bar boundary so LFOs re-lock to our grid.
-            if self.resume_anchor_pending
-                && !following
-                && self.master_tick % crate::TICKS_PER_BAR as u64 == 0
-            {
-                self.resume_anchor_pending = false;
-                self.emitting_clock = true;
-                out.push(OutEvent::Start);
-            }
             // 96-PPQN master clock -> 24-PPQN MIDI clock, emitted before the
-            // tick is serviced so 0xF8 aligns with that tick's notes. Silent
-            // while following (Move's clock drives the slots instead).
-            if self.emitting_clock && !following && self.master_tick % 4 == 0 {
+            // tick is serviced so 0xF8 aligns with that tick's notes. The
+            // chains hear movy's clock whoever drives it: nothing else feeds
+            // them one.
+            if self.emitting_clock && self.master_tick % 4 == 0 {
                 out.push(OutEvent::Clock);
             }
             self.service_tick(out);
@@ -2584,7 +2455,7 @@ impl Engine {
             self.playing as u8,
             self.master_tick,
             self.clock.bpm_x100(),
-            self.follow_active() as u8,
+            self.ext_status(),
             self.watch_track,
             wt.current_step(),
             wt.pos_tick,
@@ -2885,22 +2756,6 @@ mod tests {
         out
     }
 
-    /// 125 BPM at 24 PPQN / 44100 Hz = exactly 882 frames per external tick.
-    const EXT_TICK_FRAMES: u32 = 882;
-
-    /// Feed `n` external ticks with real frame spacing.
-    fn run_ext_ticks(e: &mut Engine, n: u32, out: &mut Vec<OutEvent>) {
-        for _ in 0..n {
-            let mut left = EXT_TICK_FRAMES;
-            while left > 0 {
-                let step = left.min(FRAMES);
-                e.advance_block(step, out);
-                left -= step;
-            }
-            e.on_external_realtime(0xF8, out);
-        }
-    }
-
     /* ── undo restore ─────────────────────────────────────────────────────
      * The point of these is that undo does NOT behave like a set load. The
      * shared serialization makes the content half trivially right; what has to
@@ -2984,148 +2839,6 @@ mod tests {
         assert_eq!(e.undo_snapshot(), before, "undo did not restore the state");
         assert!(e.undo_restore(&after));
         assert_eq!(e.undo_snapshot(), after, "redo did not restore the state");
-    }
-
-    #[test]
-    fn ext_tempo_is_captured_into_engine_bpm() {
-        let mut e = engine(); // 120.00 BPM internally
-        let mut out = Vec::new();
-        e.on_external_realtime(0xFA, &mut out);
-        e.on_external_realtime(0xF8, &mut out); // anchor tick 0
-        run_ext_ticks(&mut e, 24, &mut out);
-        let bpm = e.clock.bpm_x100();
-        assert!((12450..=12550).contains(&bpm), "captured {bpm}, want ~12500");
-    }
-
-    #[test]
-    fn follow_locks_playhead_to_ext_ticks() {
-        let mut e = engine();
-        e.play();
-        let mut out = Vec::new();
-        e.on_external_realtime(0xFA, &mut out);
-        e.on_external_realtime(0xF8, &mut out);
-        run_ext_ticks(&mut e, 24, &mut out); // one external beat
-        // 24 ext ticks × 4 = 96 master ticks, ± the interpolated tail.
-        assert!((92..=100).contains(&e.master_tick), "master {}", e.master_tick);
-    }
-
-    #[test]
-    fn no_internal_clock_emission_while_following() {
-        let mut e = engine();
-        e.play();
-        let mut out = Vec::new();
-        e.advance_block(FRAMES, &mut out); // internal Start fires first
-        out.clear();
-        e.on_external_realtime(0xFA, &mut out);
-        e.on_external_realtime(0xF8, &mut out);
-        run_ext_ticks(&mut e, 48, &mut out);
-        let stops = out.iter().filter(|x| matches!(x, OutEvent::Stop)).count();
-        assert_eq!(stops, 1, "internal session closed exactly once on engage");
-        assert!(out.iter().all(|x| !matches!(x, OutEvent::Clock | OutEvent::Start)));
-    }
-
-    #[test]
-    fn fa_reanchors_pattern_and_flushes_gates() {
-        let mut e = engine();
-        e.tracks[0].active_mut().toggle_step(0, &[(60, 100)]);
-        e.play();
-        // A toggled step's gate is TICKS_PER_STEP (24), so run only 10 ticks —
-        // the note is still sounding when Move's FA re-anchors.
-        let _ = run_ticks(&mut e, 10); // internal playback, gate open
-        let mut out = Vec::new();
-        e.on_external_realtime(0xFA, &mut out);
-        assert!(out.contains(&OutEvent::NoteOff { track: 0, pitch: 60 }));
-        assert_eq!(e.master_tick, 0);
-        assert!(e.playing);
-    }
-
-    #[test]
-    fn engaging_mid_song_waits_for_moves_next_bar() {
-        let mut e = engine();
-        e.tracks[0].active_mut().toggle_step(0, &[(60, 100)]);
-        let mut out = Vec::new();
-        // Move already running, unanchored, 10 ticks into wherever.
-        e.on_external_realtime(0xF8, &mut out);
-        run_ext_ticks(&mut e, 10, &mut out);
-        e.play();
-        // Up to the bar boundary (96 ext ticks) movy holds at 0…
-        run_ext_ticks(&mut e, 40, &mut out);
-        assert_eq!(e.master_tick, 0, "waits for Move's bar");
-        // …then starts on the downbeat.
-        run_ext_ticks(&mut e, 50, &mut out);
-        assert!(e.master_tick > 0, "started after Move's bar boundary");
-        assert!(out.iter().any(|x| matches!(x, OutEvent::NoteOn { .. })));
-    }
-
-    #[test]
-    fn stale_ext_reverts_to_internal_with_bar_anchored_emission() {
-        // Under the always-on link (design §7 Phase 4) an explicit 0xFC now
-        // STOPS movy — only a *stale* clock (Move wedged, no 0xFC) is treated
-        // as a glitch and reverts to internal-clock, keep-playing. This is the
-        // former move_stop_reverts_… test, retargeted onto the staleness path
-        // that now owns the revert behavior; its bar-anchored-emission
-        // assertions are preserved.
-        let mut e = engine();
-        e.play();
-        let mut out = Vec::new();
-        e.on_external_realtime(0xFA, &mut out);
-        e.on_external_realtime(0xF8, &mut out);
-        run_ext_ticks(&mut e, 48, &mut out); // half a bar in (~192 master ticks)
-        out.clear();
-        let before = e.master_tick;
-        // No 0xFC: Move's clock simply goes stale. Drive blocks directly, long
-        // enough to cross the 0.5 s staleness window AND movy's next bar (384).
-        let mut ev = Vec::new();
-        for _ in 0..700 {
-            e.advance_block(FRAMES, &mut ev);
-        }
-        assert!(e.master_tick > before, "keeps playing after Move's clock goes stale");
-        // Start re-emitted exactly once, at our next bar boundary, then clocks.
-        let starts = ev.iter().filter(|x| matches!(x, OutEvent::Start)).count();
-        assert_eq!(starts, 1);
-        assert!(ev.iter().any(|x| matches!(x, OutEvent::Clock)));
-    }
-
-    #[test]
-    fn stale_ext_clock_reverts_like_a_stop() {
-        let mut e = engine();
-        e.play();
-        let mut out = Vec::new();
-        e.on_external_realtime(0xFA, &mut out);
-        e.on_external_realtime(0xF8, &mut out);
-        run_ext_ticks(&mut e, 24, &mut out);
-        let frozen = e.master_tick;
-        // 1 s of silence (> 0.5 s staleness) then internal blocks.
-        let mut left = 44100u32;
-        while left > 0 { let s = left.min(FRAMES); e.advance_block(s, &mut out); left -= s; }
-        assert!(e.master_tick > frozen, "revived on internal clock");
-    }
-
-    // ── External transport does not start or stop movy (Phase 3 semantics) ──
-
-    #[test]
-    fn external_fa_does_not_start_movy() {
-        let mut e = engine();
-        e.tracks[0].active_mut().toggle_step(0, &[(60, 100)]);
-        let mut out = Vec::new();
-        e.on_external_realtime(0xFA, &mut out);
-        run_ext_ticks(&mut e, 96, &mut out);
-        assert_eq!(e.master_tick, 0);
-        assert!(out.iter().all(|x| !matches!(x, OutEvent::NoteOn { .. })));
-    }
-
-    #[test]
-    fn external_fc_keeps_movy_playing() {
-        // Revert-keeps-playing: an external Stop does not stop movy (it reverts
-        // to the internal clock and keeps going).
-        let mut e = engine();
-        e.play();
-        let mut out = Vec::new();
-        e.on_external_realtime(0xFA, &mut out);
-        e.on_external_realtime(0xF8, &mut out);
-        run_ext_ticks(&mut e, 24, &mut out);
-        e.on_external_realtime(0xFC, &mut out);
-        assert!(e.playing, "external Stop leaves movy playing");
     }
 
     /// Note on/off events of `pitch` on track 0, in order: true = on.
@@ -4207,8 +3920,7 @@ mod tests {
     #[test]
     fn an_external_clock_fits_the_take_to_the_existing_tempo() {
         let mut e = engine();
-        let mut out = Vec::new();
-        e.on_external_realtime(0xFA, &mut out); // Move is clocking us
+        e.set_sync_mode(crate::ext_clock::SyncMode::Midi); // a master is clocking us
         play_take(&mut e, 100.0, 16, true);
         let before = e.clock.bpm_x100();
         assert!(e.capture_commit(0));
@@ -4237,8 +3949,7 @@ mod tests {
     #[test]
     fn the_fit_picks_the_closest_candidate_so_the_stretch_is_minimal() {
         let mut e = engine(); // set runs at 120
-        let mut out = Vec::new();
-        e.on_external_realtime(0xFA, &mut out);
+        e.set_sync_mode(crate::ext_clock::SyncMode::Midi);
         play_take(&mut e, 58.0, 16, true); // played at half time
         assert!(e.capture_commit(0));
         // 116 is a candidate (double of 58) and only 3.4% from 120; fitting

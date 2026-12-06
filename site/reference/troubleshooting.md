@@ -66,7 +66,9 @@ Note the module's name and version and report it (below).
   it was recorded with, and is at most 60 seconds long. Unfreezing stops the
   transport.
 - **Capture keeps notes only**, not knob moves. Record automation live instead.
-- **External MIDI**: notes, mod wheel and pitch bend only. No other CCs, aftertouch or clock.
+- **External MIDI**: notes, mod wheel and pitch bend only. No other CCs or aftertouch.
+- **MIDI clock**: Movy follows one but does not send one. A master's Start always
+  plays from the top; song position is not followed.
 - **Move features not in Movy:** note repeat, 16 Pitches, sampling and resampling,
   count-in options (the count-in is always one bar), and turning automation on or
   off with Mute + knob.

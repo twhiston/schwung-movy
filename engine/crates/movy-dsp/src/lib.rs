@@ -151,7 +151,7 @@ pub(crate) fn parse_mix(val: &str) -> Option<crate::mixer::TrackMix> {
 }
 
 const DEFAULT_BPM_X100: u32 = 12000;
-const ENGINE_VERSION: &str = "0.121.1";
+const ENGINE_VERSION: &str = "0.122.0";
 
 /* Blocks between autosaves. The callback runs at ~344 Hz, so this is ~2 s —
  * flash on this device is not free and the sequencer is dirty constantly while
@@ -414,6 +414,14 @@ impl Instance {
             /* `link <0|1>` — Settings → LINK. Pushed by the UI on every engine
              * boot and on every click; the bridge hands it to movy-link. */
             "link" => self.chains.link.set_enabled(val.trim() == "1"),
+            /* `sync <0|1>` — Settings → SYNC: 1 follows a MIDI master on USB-A
+             * (seq-core engine/ext_clock.rs). Pushed like `link`, on every
+             * boot: a fresh engine starts with it off. */
+            "sync" => self.engine.set_sync_mode(if val.trim() == "1" {
+                seq_core::ext_clock::SyncMode::Midi
+            } else {
+                seq_core::ext_clock::SyncMode::Off
+            }),
             /* `padvel <0|1>` — Full Velocity (Shift + Step 10). The engine has to
              * be told because it is the one building the note-on: for a movy
              * track the UI does not send pad notes at all, so applying it only
@@ -1407,13 +1415,29 @@ unsafe extern "C" fn destroy_instance(instance: *mut c_void) {
 
 unsafe extern "C" fn on_midi(instance: *mut c_void, msg: *const u8, len: c_int, source: c_int) {
     guard((), || {
-        // Raw MIDI here: cable-0 pad notes and system realtime, and the USB-A
-        // keyboard (cable 2, `source` EXTERNAL — movy-host says which, since a
-        // keyboard note 70 and pad 70 are the same three bytes).
+        // Raw MIDI here: cable-0 pad notes, and USB-A (cable 2, `source`
+        // EXTERNAL — movy-host says which, since a keyboard note 70 and pad 70
+        // are the same three bytes): a keyboard, and a master's clock.
         if msg.is_null() || len < 1 {
             return;
         }
         let status = unsafe { *msg };
+        /* A master's clock and transport, USB-A only (movy-host forwards
+         * nothing else at or above 0xF0). Before the note paths: Song Position
+         * is three bytes and would otherwise be routed as a key. */
+        if status >= 0xF0 {
+            if source == MOVE_MIDI_SOURCE_EXTERNAL {
+                if let Some(i) = inst(instance) {
+                    if status == 0xF2 && len >= 3 {
+                        let (lsb, msb) = unsafe { (*msg.add(1) as u16, *msg.add(2) as u16) };
+                        i.engine.on_song_position((lsb & 0x7F) | ((msb & 0x7F) << 7));
+                    } else if status >= 0xF8 {
+                        i.on_external_realtime(status);
+                    }
+                }
+            }
+            return;
+        }
         /* Does the shim deliver PAD notes here? schwung_shim.c:6950 delivers
          * internal cable-0 note events (d1 >= 10) to the overtake DSP's on_midi
          * on the audio thread, explicitly so an overtake tool can take pad input
@@ -1454,12 +1478,6 @@ unsafe extern "C" fn on_midi(instance: *mut c_void, msg: *const u8, len: c_int, 
                     return;
                 }
             }
-        }
-        if status < 0xF8 {
-            return;
-        }
-        if let Some(i) = inst(instance) {
-            i.on_external_realtime(status);
         }
     });
 }
@@ -1576,6 +1594,9 @@ mod save_tests;
 #[cfg(test)]
 #[path = "lib_link_tests.rs"]
 mod link_tests;
+#[cfg(test)]
+#[path = "lib_ext_clock_tests.rs"]
+mod ext_clock_tests;
 #[cfg(test)]
 #[path = "lib_freeze_tests.rs"]
 mod freeze_tests;

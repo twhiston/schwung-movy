@@ -37,6 +37,9 @@ const KNOB_VERBS: Record<number, string> = {
 export function applyTempoX100(bpmX100: number): void {
     const next = Math.max(BPM_MIN_X100, Math.min(BPM_MAX_X100, bpmX100));
     if (next === seqState.bpmX100) return;
+    /* The tempo is a MIDI master's: the engine refuses the write, so the knob
+     * must not show a number that snaps back on the next status. */
+    if (seqState.extSync) return;
     beginGesture('mainknob:' + K_TEMPO, KNOB_VERBS[K_TEMPO], '');
     seqState.bpmX100 = next;
     seqCmd('bpm ' + next);

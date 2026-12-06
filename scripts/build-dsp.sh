@@ -58,7 +58,10 @@ mkdir -p "$DIR/dist"
 cp "$SO" "$DIR/dist/dsp.so"
 
 # Device glibc ceiling (davebox rule): symbols must be <= GLIBC 2.35.
-MAXGLIBC=$("$TARGET-nm" -D "$DIR/dist/dsp.so" | grep -o "GLIBC_[0-9.]*" | sort -uV | tail -1)
+# objdump -T, not nm -D: nm only prints symbol versions from binutils 2.35 on,
+# and an older cross toolchain made this check find nothing and fail the build.
+MAXGLIBC=$("$TARGET-objdump" -T "$DIR/dist/dsp.so" | grep -o "GLIBC_[0-9.]*" | sort -uV | tail -1)
+[ -n "$MAXGLIBC" ] || { echo "ERROR: no GLIBC symbol versions read from dist/dsp.so; the ceiling check cannot run" >&2; exit 1; }
 case "$MAXGLIBC" in
     GLIBC_2.3[6-9]*|GLIBC_2.[4-9]*|GLIBC_3*) echo "ERROR: $MAXGLIBC exceeds device glibc 2.35"; exit 1 ;;
 esac

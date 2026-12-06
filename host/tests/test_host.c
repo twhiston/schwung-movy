@@ -54,11 +54,23 @@ static void test_midi_in(void) {
     CHECK(midi_in_feed(ext_pb, 0) == 1, "cable-2 pitch bend");
     CHECK(midi_in_feed(ext_cc, 0) == 0, "other cable-2 CCs do not");
     CHECK(midi_in_feed(ext_at, 0) == 0, "cable-2 aftertouch does not");
-    CHECK(midi_in_feed(rt, 0) == 0, "realtime CIN dropped");
+    CHECK(midi_in_feed(rt, 0) == 0, "a realtime byte on the surface cable is dropped");
+    /* A master's clock on USB-A: the engine's, in full, and never the UI's. */
+    uint8_t clk[4] = { 0x2F, 0xF8, 0, 0 }, start[4] = { 0x2F, 0xFA, 0, 0 }, cont[4] = { 0x2F, 0xFB, 0, 0 },
+            stop[4] = { 0x2F, 0xFC, 0, 0 }, spp[4] = { 0x23, 0xF2, 0, 0 }, sense[4] = { 0x2F, 0xFE, 0, 0 },
+            reset[4] = { 0x2F, 0xFF, 0, 0 }, sel[4] = { 0x22, 0xF3, 1, 0 },
+            other[4] = { 0x1F, 0xF8, 0, 0 };
+    CHECK(midi_in_feed(clk, 0) == MIDI_IN_REALTIME, "cable-2 clock goes to the engine");
+    CHECK(midi_in_feed(start, 0) == MIDI_IN_REALTIME && midi_in_feed(cont, 0) == MIDI_IN_REALTIME
+          && midi_in_feed(stop, 0) == MIDI_IN_REALTIME, "cable-2 Start, Continue, Stop");
+    CHECK(midi_in_feed(spp, 0) == MIDI_IN_REALTIME, "cable-2 Song Position");
+    CHECK(midi_in_feed(sense, 0) == 0 && midi_in_feed(reset, 0) == 0, "Active Sensing and System Reset are dropped");
+    CHECK(midi_in_feed(sel, 0) == 0, "other system common is dropped");
+    CHECK(midi_in_feed(other, 0) == 0, "a clock on any other cable is dropped");
     uint8_t p[4];
     int n = 0;
     while (midi_in_ui_pop(p)) n++;
-    CHECK(n == 9, "every voice/sysex packet reaches the UI (got %d)", n);
+    CHECK(n == 9, "every voice/sysex packet reaches the UI, and no clock byte does (got %d)", n);
     /* Cable 14 is Move's "system" cable: the power button's companion CC rides it,
      * and as an ordinary CC it dismissed the power dialog the button had just opened. */
     uint8_t sys[4] = { 0xEB, 0xB0, 0x3A, 0x7F };

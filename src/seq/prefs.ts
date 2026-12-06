@@ -28,6 +28,7 @@ const clampPct = (v: unknown): number =>
 type PrefsFile = {
     defaultQuant?: unknown; fileDirs?: unknown; moduleBlacklist?: unknown;
     fullVelocity?: unknown; masterVolume?: unknown; clickDb?: unknown; genLevel?: unknown; link?: unknown;
+    sync?: unknown;
 };
 
 function readPrefs(): PrefsFile {
@@ -113,6 +114,15 @@ export function readPrefLink(): boolean {
 
 export function writePrefLink(on: boolean): void {
     writePrefs((p) => { p.link = on; });
+}
+
+/* External MIDI clock (Settings → SYNC). Off unless the file says exactly true. */
+export function readPrefSync(): boolean {
+    return readPrefs().sync === true;
+}
+
+export function writePrefSync(on: boolean): void {
+    writePrefs((p) => { p.sync = on; });
 }
 
 /* Modules that must keep every instance on one render lane (chain_pin).

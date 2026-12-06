@@ -6,6 +6,7 @@
 import { ACTION_ROWS, flagsPageState } from './flags-page.js';
 import { clickVolumeDb, clickVolumeLabel } from './click-volume.js';
 import { linkSettingLabel, linkSettingOn } from './link-setting.js';
+import { syncSettingLabel, syncSettingOn } from './sync-setting.js';
 import { CLICK_DB_MAX } from './prefs.js';
 import { disarmMigrateRow, migrateRowHint, migrateRowValue } from './migrate-action.js';
 
@@ -13,6 +14,7 @@ const rowIndex = (name: string) => ACTION_ROWS.findIndex((r) => r.name === name)
 const MIGRATE_ROW = rowIndex('MIGRATE FROM MOVE');
 const CLICK_ROW = rowIndex('CLICK VOLUME');
 const LINK_ROW = rowIndex('LINK');
+const SYNC_ROW = rowIndex('SYNC');
 
 export type FlagRow = { name: string; value: string; selected: boolean };
 
@@ -33,7 +35,7 @@ export function buildFlagsPageVM(): FlagsPageVM {
     const rows: FlagRow[] = ACTION_ROWS.map((a, i) => ({
         name: a.name,
         value: i === MIGRATE_ROW ? migrateRowValue() : i === CLICK_ROW ? clickVolumeLabel()
-            : i === LINK_ROW ? linkSettingLabel() : '>',
+            : i === LINK_ROW ? linkSettingLabel() : i === SYNC_ROW ? syncSettingLabel() : '>',
         selected: i === sel,
     }));
     return {
@@ -49,5 +51,6 @@ export function flagsKnobLevel(): number | null {
     const sel = Math.max(0, Math.min(ACTION_ROWS.length - 1, flagsPageState.selected));
     if (sel === CLICK_ROW) return clickVolumeDb() / CLICK_DB_MAX;
     if (sel === LINK_ROW) return linkSettingOn() ? 1 : 0;
+    if (sel === SYNC_ROW) return syncSettingOn() ? 1 : 0;
     return null;
 }

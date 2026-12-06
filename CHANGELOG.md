@@ -13,6 +13,13 @@ far. Earlier work is summarised in the timeline below for context.
 
 ## [Unreleased]
 
+### Added
+
+- **Follow a MIDI clock.** Settings → **SYNC** → **MIDI**: a drum machine or
+  sequencer on the USB-A port sets the tempo and starts, stops and continues
+  Movy. Play on the Move does nothing while the master owns the transport, and
+  a pulled cable does not stop the music. Off by default. Engine `0.122.0`.
+
 ## [0.38.1] — 2026-11-28
 
 Movy is on pause after this release: no new features are planned. See the

@@ -10,7 +10,7 @@ import {
     flagsRowCount, backupsRowSelected, clickRowSelected, migrateRowSelected, actionRowSelected,
     readPrefClickDb, clickVolumeTurn, clickVolumeLabel, resetClickVolume,
     readPrefLink, linkSettingOn, linkSettingToggle, linkSettingTurn, linkSettingLabel, resetLinkSetting, linkRowSelected,
-    flagsKnobLevel,
+    syncRowSelected, flagsKnobLevel,
     buildFlagsPageVM, VISIBLE_ROWS, firstVisibleRow,
     wrapWords, HINT_W, HINT_LINES, fontWidth, W,
     readPrefModuleBlacklist, installMockEngine, uninstallMockEngine,
@@ -82,6 +82,8 @@ export async function run() {
     eq('jog moves down', flagsPageState.selected, 1);
     ok('onto LINK', linkRowSelected());
     flagsPageJog(1);
+    ok('then SYNC, beside the other clock setting', syncRowSelected());
+    flagsPageJog(1);
     ok('then BACKUPS: no GENERATORS row (no SAFE/BALANCED/WILD)', backupsRowSelected());
     flagsPageJog(1);
     ok('migrate_row_stays_last', migrateRowSelected() && flagsPageState.selected === flagsRowCount() - 1);
@@ -108,9 +110,10 @@ export async function run() {
      * and undrawn — and every screenshot stayed byte-identical, because the
      * viewmodel never changed. */
     eq('one drawn row per selectable row', vm.rows.length, flagsRowCount());
-    eq('settings_has_no_generators_row', vm.rows.map((r) => r.name).join(','), 'CLICK VOLUME,LINK,BACKUPS,MIGRATE FROM MOVE');
+    eq('settings_has_no_generators_row', vm.rows.map((r) => r.name).join(','), 'CLICK VOLUME,LINK,SYNC,BACKUPS,MIGRATE FROM MOVE');
     eq('link_row_drawn_off_by_default', vm.rows[1].value, 'OFF');
-    eq('backups_row_drawn', vm.rows[2].value, '>');
+    eq('sync_row_drawn_off_by_default', vm.rows[2].value, 'OFF');
+    eq('backups_row_drawn', vm.rows[3].value, '>');
     eq('exactly one row is selected', vm.rows.filter((r) => r.selected).length, 1);
     ok('CLICK VOLUME explains itself', vm.hint.length > 0);
     eq('and shows the default level', vm.rows[0].value, '0 dB');
@@ -120,10 +123,12 @@ export async function run() {
     flagsPageJog(1);
     ok('the link row explains itself', /live/i.test(buildFlagsPageVM().hint), buildFlagsPageVM().hint);
     flagsPageJog(1);
+    ok('the sync row explains itself', /usb-a/i.test(buildFlagsPageVM().hint), buildFlagsPageVM().hint);
+    flagsPageJog(1);
     ok('the backups row explains itself', /version/i.test(buildFlagsPageVM().hint));
     flagsPageJog(2);
     const mv = buildFlagsPageVM();
-    ok('the migrate row can be selected', mv.rows[3].selected);
+    ok('the migrate row can be selected', mv.rows[4].selected);
     ok('and the hint is its own', mv.hint.toLowerCase().includes('from move'), mv.hint);
 
     /* Scrolling: the list is short, and the window is asserted at a length it
@@ -236,6 +241,11 @@ export async function run() {
     ok('turning right again does nothing', !linkSettingTurn(3));
     ok('link_knob_left_turns_off', linkSettingTurn(-2) && !linkSettingOn());
     eq('and the engine hears that too', eng.params.link, '0');
+
+    /* SYNC has its own suite (ext-sync.mjs); here only that it sits between. */
+    flagsPageJog(1);
+    ok('on the SYNC row', syncRowSelected());
+    eq('knob_led_sync_off', flagsKnobLevel(), 0);
 
     /* BACKUPS and MIGRATE are clicked, not turned: knob 1 goes dark there. */
     flagsPageJog(1);

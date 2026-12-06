@@ -14,7 +14,8 @@ SCHWUNG="${SCHWUNG:-$DIR/../schwung}"
 TAG="$SCHWUNG_PIN_TAG"
 CC="${CROSS_PREFIX:-aarch64-unknown-linux-gnu-}gcc"
 AR="${CROSS_PREFIX:-aarch64-unknown-linux-gnu-}ar"
-NM="${CROSS_PREFIX:-aarch64-unknown-linux-gnu-}nm"
+# objdump -T, not nm -D: nm prints symbol versions only from binutils 2.35 on.
+OBJDUMP="${CROSS_PREFIX:-aarch64-unknown-linux-gnu-}objdump"
 OUT="$DIR/host/build"
 SRC="$OUT/schwung-$TAG"
 QJS_DIR=libs/quickjs/quickjs-2025-04-26
@@ -78,7 +79,8 @@ mkdir -p "$DIST"
 
 # Device glibc ceiling, the same rule build-dsp.sh applies to dsp.so.
 for bin in movy-host movy-heal; do
-    MAXGLIBC=$("$NM" -D "$DIST/$bin" | grep -o "GLIBC_[0-9.]*" | sort -uV | tail -1)
+    MAXGLIBC=$("$OBJDUMP" -T "$DIST/$bin" | grep -o "GLIBC_[0-9.]*" | sort -uV | tail -1)
+    [ -n "$MAXGLIBC" ] || { echo "ERROR: no GLIBC symbol versions read from $bin; the ceiling check cannot run" >&2; exit 1; }
     case "$MAXGLIBC" in
         GLIBC_2.3[6-9]*|GLIBC_2.[4-9]*|GLIBC_3*) echo "ERROR: $bin needs $MAXGLIBC > device glibc 2.35"; exit 1 ;;
     esac

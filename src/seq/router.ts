@@ -29,6 +29,8 @@ import { padsPlayNotes } from './router-pads.js';
 import { handleStepButton, navigateBar } from './router-steps.js';
 import { seqHandleButtonCc } from './router-buttons.js';
 import { freezeGuard } from './freeze.js';
+import { syncSettingOn } from './sync-setting.js';
+import { seqToast } from './render.js';
 import { appState } from '../app/state.js';
 import { watchedTrack } from './watch.js';
 
@@ -109,6 +111,13 @@ export function seqHandleMidi(data: number[], shiftHeld: boolean): boolean {
 
     if (d1 === CC_PLAY) {
         if (d2 > 0) {
+            /* SYNC on MIDI: the master starts movy, Play does not (the engine
+             * refuses it too). Stop still works, and Link with peers outranks
+             * MIDI clock, so then Play is Link's as ever. */
+            if (!seqState.playing && syncSettingOn() && !(seqState.linkOn && seqState.linkPeers > 0)) {
+                seqToast('EXT SYNC');
+                return true;
+            }
             stepRecEnd();   // step recording is a stopped-transport mode
             seqCmd(seqState.playing ? 'stop' : 'play');
             seqState.playing = !seqState.playing;
