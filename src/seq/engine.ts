@@ -24,6 +24,7 @@ import { pushSyncSetting } from './sync-setting.js';
 import { resetPadRoute, syncPadRoute } from '../track/pad-route.js';
 import { resetExtRoute, syncExtRoute } from '../track/ext-route.js';
 import { resetWatchPush, syncWatch } from './watch.js';
+import { resetSongKey, syncSongKey } from './song-key.js';
 import { parseStatus, resetEngineStatus } from './engine-status.js';
 import { resetLocalWrites, stampLocalWrites } from './local-writes.js';
 import { resetNoteView } from './note-view.js';
@@ -111,6 +112,7 @@ export function seqEngineTick(): void {
      * list that would rot, and a stale map sends notes to the wrong pitch. */
     syncPadRoute(paramSet);
     syncExtRoute(paramSet);
+    syncSongKey(paramSet);
     /* Same rule, same reason: the step view's track and drum lane are pushed by
      * comparing them against what the engine was last told. Queued rather than
      * sent, so they ride the batch the flush below is about to send. */
@@ -162,6 +164,7 @@ function boot(): void {
     paramSet('chain_host', CHAIN_MODULE_DIR + '|' + MOVY_MODULE_DIR);
     resetPadRoute();
     resetExtRoute();
+    resetSongKey();
     resetWatchPush();
     requestLabelSync(); // rebuild automation registry + re-apply chain mappings
 }

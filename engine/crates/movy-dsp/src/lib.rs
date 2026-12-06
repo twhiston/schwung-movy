@@ -151,7 +151,7 @@ pub(crate) fn parse_mix(val: &str) -> Option<crate::mixer::TrackMix> {
 }
 
 const DEFAULT_BPM_X100: u32 = 12000;
-const ENGINE_VERSION: &str = "0.122.0";
+const ENGINE_VERSION: &str = "0.123.0";
 
 /* Blocks between autosaves. The callback runs at ~344 Hz, so this is ~2 s —
  * flash on this device is not free and the sequencer is dirty constantly while
@@ -422,6 +422,10 @@ impl Instance {
             } else {
                 seq_core::ext_clock::SyncMode::Off
             }),
+            /* `songkey <root 0..11>,<scale name>` — the Set's ROOT and KEY, which
+             * only the UI holds. Pushed by comparison, so a fresh engine is
+             * told again; a module reads them through `move_info_read()`. */
+            "songkey" => move_info::publish_key(val),
             /* `padvel <0|1>` — Full Velocity (Shift + Step 10). The engine has to
              * be told because it is the one building the note-on: for a movy
              * track the UI does not send pad notes at all, so applying it only

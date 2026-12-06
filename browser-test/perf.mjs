@@ -245,6 +245,23 @@ _origLog('\nTest 5: sequencer perf budgets');
     globalThis.movy_engine_snapshot = () => ({ seq: snapSeq, served: 0, text: 'play=1 tick=0' });
     seqEngineTick();
 
+    // The Set's key is told to the engine for plugins (seq/song-key.ts) by a
+    // compare on every tick. Holding a key must write nothing; a change is the
+    // key itself plus the pad map it moves, never a write per tick.
+    const keyWrites = [];
+    globalThis.host_module_set_param = (k) => { setParamCalls++; keyWrites.push(k); return true; };
+    keyboardState.rootPc = (keyboardState.rootPc + 5) % 12;
+    setParamCalls = 0;
+    seqEngineTick();
+    check('songkey writes for a key change', keyWrites.filter((k) => k === 'songkey').length, 1);
+    check('set_param calls for a key change', setParamCalls, 2);
+    setParamCalls = 0;
+    for (let i = 0; i < 50; i++) seqEngineTick();
+    check('set_param calls holding a key (50 ticks)', setParamCalls, 0);
+    keyboardState.rootPc = (keyboardState.rootPc + 7) % 12;
+    seqEngineTick();
+    globalThis.host_module_set_param = () => { setParamCalls++; return true; };
+
     // Loop strip is cheap: bounded fill_rect per draw.
     fillRectCount = 0;
     seqState.lenSteps = 16 * 16; // 16 bars

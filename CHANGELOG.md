@@ -19,6 +19,11 @@ far. Earlier work is summarised in the timeline below for context.
   sequencer on the USB-A port sets the tempo and starts, stops and continues
   Movy. Play on the Move does nothing while the master owns the transport, and
   a pulled cable does not stop the music. Off by default. Engine `0.122.0`.
+- **Plugins can read the Set's key.** A module that asks Schwung for the
+  song's key (`move_info_read()`: `root_note` and `scale`) now gets the Set
+  page's **ROOT** and **KEY**, and sees them change. Until now Movy answered
+  "unknown". Scales go out under their full names ("Harmonic Minor", "Minor
+  Blues"), not the screen's abbreviations. Engine `0.123.0`.
 
 ## [0.38.1] — 2026-11-28
 

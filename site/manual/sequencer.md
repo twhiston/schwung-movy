@@ -175,4 +175,6 @@ you can vary.
 | 6 · **MODE** | Chromatic or In Key (see [Pad layouts](playing.md#pad-layouts)). |
 | 7 · **LAYOUT** | The pad grid's shape. |
 
+A module that follows the song's key gets **ROOT** and **KEY** from this page.
+
 **Back** closes the Clip or Set page.

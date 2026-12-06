@@ -4,6 +4,9 @@
 
 export interface Scale {
     name:    string;
+    /** The unabbreviated name, where `name` was shortened for the screen. It is
+     *  what a plugin reads (song-key.ts). */
+    full?:   string;
     degrees: number[];
 }
 
@@ -15,11 +18,11 @@ export const SCALES: Scale[] = [
     { name: 'Lydian',     degrees: [0, 2, 4, 6, 7, 9, 11] },
     { name: 'Mixolydian', degrees: [0, 2, 4, 5, 7, 9, 10] },
     { name: 'Locrian',    degrees: [0, 1, 3, 5, 6, 8, 10] },
-    { name: 'Harm Min',   degrees: [0, 2, 3, 5, 7, 8, 11] },
-    { name: 'Mel Min',    degrees: [0, 2, 3, 5, 7, 9, 11] },
-    { name: 'Maj Penta',  degrees: [0, 2, 4, 7, 9] },
-    { name: 'Min Penta',  degrees: [0, 3, 5, 7, 10] },
-    { name: 'Blues',      degrees: [0, 3, 5, 6, 7, 10] },
+    { name: 'Harm Min',   full: 'Harmonic Minor',    degrees: [0, 2, 3, 5, 7, 8, 11] },
+    { name: 'Mel Min',    full: 'Melodic Minor',     degrees: [0, 2, 3, 5, 7, 9, 11] },
+    { name: 'Maj Penta',  full: 'Major Pentatonic',  degrees: [0, 2, 4, 7, 9] },
+    { name: 'Min Penta',  full: 'Minor Pentatonic',  degrees: [0, 3, 5, 7, 10] },
+    { name: 'Blues',      full: 'Minor Blues',       degrees: [0, 3, 5, 6, 7, 10] },
     { name: 'Chromatic',  degrees: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] },
 ];
 

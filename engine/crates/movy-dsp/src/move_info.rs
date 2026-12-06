@@ -10,13 +10,14 @@
 //!
 //! movy-host exports `schwung_move_info` as a trampoline to `movy_move_info`
 //! here (`host/vtable.c`), so the first branch of the reader finds movy's.
-//! What movy does not own is reported UNKNOWN, as the header defines it: root
-//! and scale are the UI's keyboard state, never sent to the engine, and the
-//! four Move tracks do not exist.
+//! Root and scale are the Set's ROOT and KEY, which the UI holds and pushes
+//! here (`songkey`, UI `seq/song-key.ts`); until it has, they are UNKNOWN.
+//! What movy does not own stays UNKNOWN, as the header defines it: the four
+//! Move tracks do not exist.
 
 use crate::host_vtable;
 use core::ffi::{c_int, c_void};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI8, AtomicU32, AtomicU64, Ordering};
 
 const MOVE_INFO_VERSION: u32 = 1;
 const TRACKS: usize = 4;
@@ -54,7 +55,7 @@ pub struct MoveInfo {
     tempo: f32,
     groove: f32,
     master_db: f32,
-    scale: [u8; 24],
+    scale: [u8; SCALE_CAP],
     global_quant_name: [u8; 24],
     song_beats: f64,
     track: [MoveInfoTrack; TRACKS],
@@ -69,8 +70,44 @@ static CHANGES: AtomicU32 = AtomicU32::new(0);
 /* What `changes` last counted: tempo bits, running, metronome. */
 static LAST: AtomicU64 = AtomicU64::new(u64::MAX);
 
+/* The Set's key. The name is held as three words and not behind a lock: a
+ * module reads it from the audio thread and from render workers. The engine
+ * writes it between renders, so a reader never sees half a name. */
+const SCALE_CAP: usize = 24;
+static ROOT: AtomicI8 = AtomicI8::new(-1);
+static SCALE: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+
 pub fn publish_metronome(on: bool) {
     METRONOME.store(on, Ordering::Relaxed);
+}
+
+/// `"<root 0..11>,<scale name>"`, from the UI whenever ROOT or KEY moves.
+/// Anything else publishes UNKNOWN: a module must not play in a key nobody set.
+pub fn publish_key(val: &str) {
+    let (root, name) = val.split_once(',').unwrap_or((val, ""));
+    let root = root.trim().parse::<i8>().ok().filter(|r| (0..12).contains(r)).unwrap_or(-1);
+    let name = if root < 0 { "" } else { name.trim() };
+    /* The reader's field is a C string: ASCII, and room left for its NUL. */
+    let mut text = [0u8; SCALE_CAP];
+    for (dst, b) in text[..SCALE_CAP - 1].iter_mut().zip(name.bytes().filter(u8::is_ascii)) {
+        *dst = b;
+    }
+    let mut changed = ROOT.swap(root, Ordering::Relaxed) != root;
+    for (slot, word) in SCALE.iter().zip(text.chunks_exact(8)) {
+        let word = u64::from_ne_bytes(word.try_into().unwrap_or([0; 8]));
+        changed |= slot.swap(word, Ordering::Relaxed) != word;
+    }
+    if changed {
+        CHANGES.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+fn scale_text() -> [u8; SCALE_CAP] {
+    let mut text = [0u8; SCALE_CAP];
+    for (dst, slot) in text.chunks_exact_mut(8).zip(SCALE.iter()) {
+        dst.copy_from_slice(&slot.load(Ordering::Relaxed).to_ne_bytes());
+    }
+    text
 }
 
 fn snapshot() -> MoveInfo {
@@ -95,7 +132,7 @@ fn snapshot() -> MoveInfo {
         metronome_on: metro as u8,
         midi_clock_sync: 0,
         input_monitoring: 255,
-        root_note: -1,
+        root_note: ROOT.load(Ordering::Relaxed),
         selected_track: -1,
         global_quant: -1,
         ts_upper: 4,
@@ -104,7 +141,7 @@ fn snapshot() -> MoveInfo {
         tempo: bpm,
         groove: -1.0,
         master_db: -1000.0,
-        scale: [0; 24],
+        scale: scale_text(),
         global_quant_name: [0; 24],
         song_beats: if running { beat } else { -1.0 },
         track: [unknown_track; TRACKS],
@@ -143,7 +180,33 @@ mod tests {
         assert_eq!(ok, 1);
         assert_eq!((m.size, m.version, m.valid), (272, 1, 1));
         assert_eq!((m.tempo, m.playing, m.metronome_on, m.song_beats), (97.5, 1, 1, 8.0));
-        assert_eq!((m.root_note, m.scale[0]), (-1, 0), "root/scale are the UI's: unknown");
+
+        /* The key is the UI's: unknown until it says, then exactly what it said. */
+        let read = || {
+            let mut m: MoveInfo = unsafe { core::mem::zeroed() };
+            unsafe { movy_move_info(&mut m as *mut MoveInfo as *mut c_void, core::mem::size_of::<MoveInfo>()) };
+            let end = m.scale.iter().position(|&b| b == 0).expect("the scale is NUL-terminated");
+            (m.root_note, String::from_utf8_lossy(&m.scale[..end]).into_owned(), m.changes)
+        };
+        publish_key("");
+        let (root, scale, _) = read();
+        assert_eq!((root, scale.as_str()), (-1, ""), "no key told: unknown");
+        publish_key("9,Harmonic Minor");
+        let (root, scale, told) = read();
+        assert_eq!((root, scale.as_str()), (9, "Harmonic Minor"));
+        publish_key("9,Harmonic Minor");
+        assert_eq!(read().2, told, "the same key again is not a change");
+        publish_key("2,Dorian");
+        let (root, scale, moved) = read();
+        assert_eq!((root, scale.as_str()), (2, "Dorian"), "a shorter name leaves nothing of the longer");
+        assert_ne!(moved, told, "a new key bumps `changes`, which is what a module watches");
+        publish_key("0,A scale name far too long for the field");
+        assert_eq!(read().1.len(), SCALE_CAP - 1, "an overlong name is cut, and still terminated");
+        for bad in ["12,Major", "-1,Major", "x,Major", ",Major"] {
+            publish_key(bad);
+            let (root, scale, _) = read();
+            assert_eq!((root, scale.as_str()), (-1, ""), "{bad:?} is no key");
+        }
 
         /* An older reader asks for less; a newer one gets zeros past ours. */
         let mut big = [0xAAu8; 300];
